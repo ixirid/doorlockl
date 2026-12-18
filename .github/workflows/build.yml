@@ -2,7 +2,7 @@ name: Build IPA
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch:
 
 jobs:
@@ -14,11 +14,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Show environment
+        run: |
+          echo "=== Xcode ==="
+          xcodebuild -version
+          echo "=== macOS ==="
+          sw_vers
+          echo "=== Working dir ==="
+          pwd
+          echo "=== Repo root contents ==="
+          ls -la
+          echo "=== File tree (depth 4) ==="
+          find . -maxdepth 4 -not -path './.git/*' | sort
 
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Verify project.yml exists
+        run: |
+          if [ ! -f "project.yml" ]; then
+            echo "❌ project.yml not found in repo root"
+            exit 1
+          fi
+          echo "✅ project.yml found"
+          cat project.yml
+
+      - name: Verify DoorLock source folder exists
+        run: |
+          if [ ! -d "DoorLock" ]; then
+            echo "❌ DoorLock/ folder not found"
+            exit 1
+          fi
+          echo "✅ DoorLock/ found"
+          ls -la DoorLock
 
       - name: Generate app icon
         run: |
@@ -32,10 +60,22 @@ jobs:
               -fill '#0F2027' -draw 'roundrectangle 412,312 612,412 40,40' \
               -fill '#00C6FF' -draw 'circle 512,512 512,462' \
               DoorLock/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+            echo "✅ icon generated"
+          else
+            echo "⚠️ ImageMagick not available, skipping icon generation"
           fi
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Verify .xcodeproj created
+        run: |
+          if [ ! -d "DoorLock.xcodeproj" ]; then
+            echo "❌ DoorLock.xcodeproj was not created"
+            exit 1
+          fi
+          echo "✅ DoorLock.xcodeproj created"
+          ls -la
 
       - name: Build archive (unsigned)
         run: |
@@ -50,22 +90,32 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            | xcpretty || true
+            DEVELOPMENT_TEAM=""
+
+      - name: Verify archive built
+        run: |
+          echo "=== build/ contents ==="
+          ls -la build/ || true
+          echo "=== xcarchive contents ==="
+          find build/DoorLock.xcarchive -maxdepth 4 2>/dev/null || true
 
       - name: Package IPA
         run: |
           set -e
           APP_PATH="build/DoorLock.xcarchive/Products/Applications/DoorLock.app"
           if [ ! -d "$APP_PATH" ]; then
-            echo "App not built"; ls -la build/ || true; exit 1
+            echo "❌ App not built at $APP_PATH"
+            echo "=== Full build/ tree ==="
+            find build -maxdepth 6 2>/dev/null || true
+            exit 1
           fi
           rm -rf build/Payload
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
           cd build
           zip -r DoorLock-unsigned.ipa Payload
-          ls -la
+          echo "=== IPA ==="
+          ls -lh DoorLock-unsigned.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
