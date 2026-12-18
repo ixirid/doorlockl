@@ -1,0 +1,75 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate app icon
+        run: |
+          set -e
+          mkdir -p DoorLock/Assets.xcassets/AppIcon.appiconset
+          if command -v magick >/dev/null 2>&1 || command -v convert >/dev/null 2>&1; then
+            CONVERT=$(command -v magick || command -v convert)
+            "$CONVERT" -size 1024x1024 \
+              gradient:'#0F2027'-'#00C6FF' \
+              -fill white -draw 'roundrectangle 312,312 712,712 60,60' \
+              -fill '#0F2027' -draw 'roundrectangle 412,312 612,412 40,40' \
+              -fill '#00C6FF' -draw 'circle 512,512 512,462' \
+              DoorLock/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build archive (unsigned)
+        run: |
+          set -e
+          xcodebuild archive \
+            -project DoorLock.xcodeproj \
+            -scheme DoorLock \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath "$PWD/build/DoorLock.xcarchive" \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            | xcpretty || true
+
+      - name: Package IPA
+        run: |
+          set -e
+          APP_PATH="build/DoorLock.xcarchive/Products/Applications/DoorLock.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "App not built"; ls -la build/ || true; exit 1
+          fi
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -r DoorLock-unsigned.ipa Payload
+          ls -la
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DoorLock-unsigned-ipa
+          path: build/DoorLock-unsigned.ipa
+          retention-days: 30
